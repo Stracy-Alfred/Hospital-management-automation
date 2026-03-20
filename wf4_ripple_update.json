@@ -1,0 +1,519 @@
+{
+  "name": "WF-4: Delay Ripple-Update & Patient Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ripple-update",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "d1b2c3d4-1111-4d11-e111-111111111111",
+      "name": "Webhook - Ripple Update Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ripple-update"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "delay",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "d1b2c3d4-1112-4d12-e112-111111111112",
+      "name": "Webhook - Dashboard Delay Button",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "dashboard-delay-button"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nreturn [{\n  json: {\n    doctorId: body.doctorId,\n    delayMinutes: parseInt(body.delayMinutes) || 15,\n    triggerSource: body.triggerSource || 'WebDashboard'\n  }\n}];"
+      },
+      "id": "d1b2c3d4-2222-4d22-e222-222222222222",
+      "name": "Code - Parse Delay Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Doctors",
+        "filterByFormula": "=RECORD_ID()='{{ $json.doctorId }}'",
+        "options": {}
+      },
+      "id": "d1b2c3d4-2223-4d23-e223-222222222223",
+      "name": "Airtable - Get Doctor Info",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        150
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "=AND({Doctor}='{{ $json.fields.Name }}', IS_SAME({ScheduledStart}, TODAY(), 'day'), OR({Status}='Pending', {Status}='Confirmed', {Status}='Gated'), IS_AFTER({ScheduledStart}, NOW()))",
+        "sort": [
+          {
+            "field": "ScheduledStart",
+            "direction": "asc"
+          }
+        ],
+        "options": {}
+      },
+      "id": "d1b2c3d4-3333-4d33-e333-333333333333",
+      "name": "Airtable - Get Today Remaining Appointments",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        150
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "cond-has-appointments",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1b2c3d4-3334-4d34-e334-333333333334",
+      "name": "IF - Has Remaining Appointments",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const appointments = $input.all();\nconst delayMinutes = $('Code - Parse Delay Input').first().json.delayMinutes;\n\nconst updated = appointments.map(item => {\n  const appt = item.json;\n  const oldStart = new Date(appt.fields.ScheduledStart);\n  const oldEnd = new Date(appt.fields.ScheduledEnd);\n  \n  const newStart = new Date(oldStart.getTime() + delayMinutes * 60 * 1000);\n  const newEnd = new Date(oldEnd.getTime() + delayMinutes * 60 * 1000);\n  \n  const existingDelay = parseInt(appt.fields.DelayMinutes) || 0;\n  \n  return {\n    json: {\n      recordId: appt.id,\n      googleEventId: appt.fields.GoogleEventID,\n      patientPhone: appt.fields.PatientPhone,\n      patientName: appt.fields.PatientName,\n      doctorCalendarId: appt.fields.DoctorCalendarID,\n      oldStart: oldStart.toISOString(),\n      oldEnd: oldEnd.toISOString(),\n      newStart: newStart.toISOString(),\n      newEnd: newEnd.toISOString(),\n      oldStartFormatted: oldStart.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),\n      newStartFormatted: newStart.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),\n      totalDelay: existingDelay + delayMinutes\n    }\n  };\n});\n\nreturn updated;"
+      },
+      "id": "d1b2c3d4-4444-4d44-e444-444444444444",
+      "name": "Code - Calculate New Times",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        50
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "d1b2c3d4-5555-4d55-e555-555555555555",
+      "name": "Loop - Each Appointment",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1320,
+        50
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $json.doctorCalendarId }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $json.googleEventId }}",
+        "updateFields": {
+          "start": "={{ $json.newStart }}",
+          "end": "={{ $json.newEnd }}"
+        }
+      },
+      "id": "d1b2c3d4-6666-4d66-e666-666666666666",
+      "name": "Google Calendar - Update Event Time",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        1540,
+        -50
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "name": "Google Calendar OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "id": "={{ $json.recordId }}",
+        "fields": {
+          "ScheduledStart": "={{ $json.newStart }}",
+          "ScheduledEnd": "={{ $json.newEnd }}",
+          "DelayMinutes": "={{ $json.totalDelay }}"
+        },
+        "options": {}
+      },
+      "id": "d1b2c3d4-7777-4d77-e777-777777777777",
+      "name": "Airtable - Update Appointment Times",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        -50
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $json.patientPhone }}",
+        "body": "=⚠️ Apologies for the inconvenience!\n\nDr. {{ $('Airtable - Get Doctor Info').item.json.fields.Name }} is running slightly behind schedule.\n\n🕐 Old time: {{ $json.oldStartFormatted }}\n🕐 New time: {{ $json.newStartFormatted }}\n\nYour appointment has been adjusted. Thank you for your patience.\n\n🏥 Hospital Management System"
+      },
+      "id": "d1b2c3d4-8888-4d88-e888-888888888888",
+      "name": "WhatsApp - Notify Patient Delay",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        -50
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const allItems = $('Code - Calculate New Times').all();\nconst doctorName = $('Airtable - Get Doctor Info').first().json.fields.Name;\nconst doctorPhone = $('Airtable - Get Doctor Info').first().json.fields.Phone;\nconst delayMinutes = $('Code - Parse Delay Input').first().json.delayMinutes;\nconst triggerSource = $('Code - Parse Delay Input').first().json.triggerSource;\n\nconst nextPatient = allItems[0];\n\nreturn [{\n  json: {\n    doctorPhone,\n    doctorName,\n    totalAffected: allItems.length,\n    delayMinutes,\n    triggerSource,\n    nextPatientName: nextPatient ? nextPatient.json.patientName : 'N/A',\n    nextPatientTime: nextPatient ? nextPatient.json.newStartFormatted : 'N/A',\n    affectedAppointments: allItems.map(a => ({\n      patient: a.json.patientName,\n      oldTime: a.json.oldStartFormatted,\n      newTime: a.json.newStartFormatted\n    }))\n  }\n}];"
+      },
+      "id": "d1b2c3d4-9999-4d99-e999-999999999999",
+      "name": "Code - Summarize Ripple Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $json.doctorPhone }}",
+        "body": "=✅ Schedule Updated, Dr. {{ $json.doctorName }}!\n\n📊 {{ $json.totalAffected }} appointments rescheduled by {{ $json.delayMinutes }} minutes.\n\n👤 Next patient: {{ $json.nextPatientName }}\n🕐 New time: {{ $json.nextPatientTime }}\n\nAll affected patients have been notified via WhatsApp.\n\n🏥 Hospital Management System"
+      },
+      "id": "d1b2c3d4-aaaa-4daa-eaaa-aaaaaaaaaaaa",
+      "name": "WhatsApp - Confirm to Doctor",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        200
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "fields": {
+          "EventType": "RippleUpdate",
+          "Actor": "={{ $('Code - Parse Delay Input').item.json.triggerSource }}",
+          "Details": "={{ JSON.stringify({ doctorName: $json.doctorName, delayMinutes: $json.delayMinutes, affectedCount: $json.totalAffected, appointments: $json.affectedAppointments }) }}",
+          "Timestamp": "={{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "d1b2c3d4-bbbb-4dbb-ebbb-bbbbbbbbbbbb",
+      "name": "AuditLog - Ripple Update",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        200
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "d1b2c3d4-cccc-4dcc-eccc-cccccccccccc",
+      "name": "No Appointments to Update",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Airtable - Get Doctor Info').item.json.fields.Phone }}",
+        "body": "=ℹ️ Dr. {{ $('Airtable - Get Doctor Info').item.json.fields.Name }}, there are no remaining appointments to reschedule today.\n\n🏥 Hospital Management System"
+      },
+      "id": "d1b2c3d4-cccd-4dcd-eccd-cccccccccccd",
+      "name": "WhatsApp - No Appointments to Shift",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - Ripple Update Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Delay Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Dashboard Delay Button": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Delay Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Delay Input": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Doctor Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Doctor Info": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Today Remaining Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Today Remaining Appointments": {
+      "main": [
+        [
+          {
+            "node": "IF - Has Remaining Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Has Remaining Appointments": {
+      "main": [
+        [
+          {
+            "node": "Code - Calculate New Times",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Appointments to Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Calculate New Times": {
+      "main": [
+        [
+          {
+            "node": "Loop - Each Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop - Each Appointment": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Update Event Time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Summarize Ripple Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Update Event Time": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Update Appointment Times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Update Appointment Times": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Notify Patient Delay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Notify Patient Delay": {
+      "main": [
+        [
+          {
+            "node": "Loop - Each Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Summarize Ripple Update": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Confirm to Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Confirm to Doctor": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - Ripple Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Appointments to Update": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - No Appointments to Shift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "wf4-v2-ripple-update",
+  "meta": {
+    "instanceId": "hospital-automation-system"
+  },
+  "tags": [
+    {
+      "name": "hospital-automation"
+    },
+    {
+      "name": "delay-management"
+    },
+    {
+      "name": "ripple-update"
+    },
+    {
+      "name": "calendar-sync"
+    }
+  ]
+}

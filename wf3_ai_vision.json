@@ -1,0 +1,465 @@
+{
+  "name": "WF-3: AI Vision Document Verification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-vision-verify",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "c1b2c3d4-1111-4c11-d111-111111111111",
+      "name": "Webhook - AI Vision Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ai-vision-verify"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nreturn [{\n  json: {\n    reportId: body.reportId,\n    fileUrl: body.fileUrl,\n    requestedTestType: body.requestedTestType,\n    appointmentId: body.appointmentId,\n    patientName: body.patientName\n  }\n}];"
+      },
+      "id": "c1b2c3d4-2222-4c22-d222-222222222222",
+      "name": "Code - Parse Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.fileUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "c1b2c3d4-3333-4c33-d333-333333333333",
+      "name": "HTTP - Download Report File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a medical document classifier AI working for a hospital management system. Your job is to analyze uploaded medical reports and verify they match what was requested by the doctor.\\n\\nAnalyze the uploaded medical report image and determine:\\n1. What type of medical test this report represents (e.g., CBC, Lipid Panel, X-Ray, MRI, ECG, Blood Sugar, Liver Function Test, Kidney Function Test, Thyroid Panel, Urinalysis)\\n2. Whether it matches the requested test type\\n3. Whether the document appears to be a legitimate medical report (has hospital/lab letterhead, patient details, test results, date, etc.)\\n4. A confidence score from 0-100\\n\\nReturn ONLY valid JSON in this exact format:\\n{\\n  \\\"matchesRequestedType\\\": boolean,\\n  \\\"detectedType\\\": string,\\n  \\\"confidence\\\": number,\\n  \\\"isLegitimateReport\\\": boolean,\\n  \\\"patientNameOnReport\\\": string,\\n  \\\"dateOnReport\\\": string,\\n  \\\"notes\\\": string\\n}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"text\",\n          \"text\": \"Please verify this medical report. The doctor requested a '{{ $('Code - Parse Input').item.json.requestedTestType }}' test for patient '{{ $('Code - Parse Input').item.json.patientName }}'. Analyze the document and verify if it matches.\"\n        },\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{ $('Code - Parse Input').item.json.fileUrl }}\",\n            \"detail\": \"high\"\n          }\n        }\n      ]\n    }\n  ],\n  \"max_tokens\": 1000,\n  \"temperature\": 0.1\n}",
+        "options": {}
+      },
+      "id": "c1b2c3d4-4444-4c44-d444-444444444444",
+      "name": "OpenAI GPT-4o Vision - Verify Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst content = response.choices[0].message.content;\n\nlet result;\ntry {\n  // Clean markdown code fences if present\n  const cleaned = content.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  result = JSON.parse(cleaned);\n} catch (e) {\n  result = {\n    matchesRequestedType: false,\n    detectedType: 'Unknown',\n    confidence: 0,\n    isLegitimateReport: false,\n    patientNameOnReport: '',\n    dateOnReport: '',\n    notes: 'Failed to parse AI response: ' + content\n  };\n}\n\nconst reportId = $('Code - Parse Input').item.json.reportId;\nconst requestedTestType = $('Code - Parse Input').item.json.requestedTestType;\nconst appointmentId = $('Code - Parse Input').item.json.appointmentId;\nconst patientName = $('Code - Parse Input').item.json.patientName;\n\nconst isVerified = result.matchesRequestedType === true && result.confidence >= 75 && result.isLegitimateReport === true;\n\nreturn [{\n  json: {\n    reportId,\n    appointmentId,\n    patientName,\n    requestedTestType,\n    isVerified,\n    verificationStatus: isVerified ? 'Verified' : 'Mismatch',\n    reportStatus: isVerified ? 'Verified' : 'Rejected',\n    ...result\n  }\n}];"
+      },
+      "id": "c1b2c3d4-5555-4c55-d555-555555555555",
+      "name": "Code - Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "cond-verified",
+              "leftValue": "={{ $json.isVerified }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-6666-4c66-d666-666666666666",
+      "name": "IF - Document Verified",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "id": "={{ $json.reportId }}",
+        "fields": {
+          "AIVerificationStatus": "Verified",
+          "AIConfidenceScore": "={{ $json.confidence }}",
+          "AIVerificationNotes": "={{ JSON.stringify({ detectedType: $json.detectedType, isLegitimate: $json.isLegitimateReport, patientOnReport: $json.patientNameOnReport, dateOnReport: $json.dateOnReport, notes: $json.notes }) }}",
+          "Status": "Verified"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-7777-4c77-d777-777777777777",
+      "name": "Airtable - Mark Report Verified",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        -100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/gatekeeper-recheck",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "appointmentId",
+              "value": "={{ $('Code - Parse AI Response').item.json.appointmentId }}"
+            },
+            {
+              "name": "reportId",
+              "value": "={{ $('Code - Parse AI Response').item.json.reportId }}"
+            },
+            {
+              "name": "action",
+              "value": "recheck_gate"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-7778-4c78-d778-777777777778",
+      "name": "HTTP - Re-trigger Gatekeeper Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "id": "={{ $json.reportId }}",
+        "fields": {
+          "AIVerificationStatus": "Mismatch",
+          "AIConfidenceScore": "={{ $json.confidence }}",
+          "AIVerificationNotes": "={{ JSON.stringify({ detectedType: $json.detectedType, isLegitimate: $json.isLegitimateReport, patientOnReport: $json.patientNameOnReport, dateOnReport: $json.dateOnReport, notes: $json.notes }) }}",
+          "Status": "Rejected"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-8888-4c88-d888-888888888888",
+      "name": "Airtable - Mark Report Mismatch",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "={AppointmentID}='{{ $('Code - Parse AI Response').item.json.appointmentId }}'",
+        "options": {}
+      },
+      "id": "c1b2c3d4-8889-4c89-d889-888888888889",
+      "name": "Airtable - Get Appointment for Mismatch",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $json.fields.PatientPhone }}",
+        "body": "=❌ Document Verification Failed\n\nThe uploaded document does NOT match the required test.\n\n📋 Required: {{ $('Code - Parse AI Response').item.json.requestedTestType }}\n🔍 Detected: {{ $('Code - Parse AI Response').item.json.detectedType }}\n📊 Confidence: {{ $('Code - Parse AI Response').item.json.confidence }}%\n\n{{ $('Code - Parse AI Response').item.json.notes }}\n\nPlease upload the correct {{ $('Code - Parse AI Response').item.json.requestedTestType }} report.\n\n🏥 Hospital Management System"
+      },
+      "id": "c1b2c3d4-9999-4c99-d999-999999999999",
+      "name": "WhatsApp - Notify Patient Mismatch",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        50
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $json.fields.DoctorPhone }}",
+        "body": "=⚠️ Document Mismatch Alert\n\nPatient: {{ $('Code - Parse AI Response').item.json.patientName }}\nExpected: {{ $('Code - Parse AI Response').item.json.requestedTestType }}\nDetected: {{ $('Code - Parse AI Response').item.json.detectedType }}\nConfidence: {{ $('Code - Parse AI Response').item.json.confidence }}%\n\nThe patient has been notified to re-upload the correct report."
+      },
+      "id": "c1b2c3d4-aaaa-4caa-daaa-aaaaaaaaaaaa",
+      "name": "WhatsApp - Notify Doctor Mismatch",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        200
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "fields": {
+          "EventType": "AIVerification",
+          "Actor": "System - AI Vision (GPT-4o)",
+          "Details": "={{ JSON.stringify({ reportId: $('Code - Parse AI Response').item.json.reportId, requestedType: $('Code - Parse AI Response').item.json.requestedTestType, detectedType: $('Code - Parse AI Response').item.json.detectedType, isVerified: $('Code - Parse AI Response').item.json.isVerified, confidence: $('Code - Parse AI Response').item.json.confidence, isLegitimate: $('Code - Parse AI Response').item.json.isLegitimateReport }) }}",
+          "Timestamp": "={{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-bbbb-4cbb-dbbb-bbbbbbbbbbbb",
+      "name": "AuditLog - AI Verification",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        0
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - AI Vision Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Input": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Download Report File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Download Report File": {
+      "main": [
+        [
+          {
+            "node": "OpenAI GPT-4o Vision - Verify Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI GPT-4o Vision - Verify Document": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "IF - Document Verified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Document Verified": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Mark Report Verified",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable - Mark Report Mismatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Mark Report Verified": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Re-trigger Gatekeeper Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Re-trigger Gatekeeper Check": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - AI Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Mark Report Mismatch": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Appointment for Mismatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Appointment for Mismatch": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Notify Patient Mismatch",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WhatsApp - Notify Doctor Mismatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Notify Patient Mismatch": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - AI Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "wf3-v2-ai-vision",
+  "meta": {
+    "instanceId": "hospital-automation-system"
+  },
+  "tags": [
+    {
+      "name": "hospital-automation"
+    },
+    {
+      "name": "ai-vision"
+    },
+    {
+      "name": "document-verification"
+    }
+  ]
+}

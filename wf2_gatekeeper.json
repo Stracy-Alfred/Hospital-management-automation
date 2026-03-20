@@ -1,0 +1,1167 @@
+{
+  "name": "WF-2: Gatekeeper Logic + Patient Reschedule",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "{GateActive}=TRUE()",
+        "options": {
+          "pollInterval": 60
+        }
+      },
+      "id": "b1b2c3d4-1111-4b11-c111-111111111111",
+      "name": "Airtable Poll - Gated Appointments",
+      "type": "n8n-nodes-base.airtableTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "filterByFormula": "=AND({Appointment}='{{ $json.fields.AppointmentID }}', {Status}!='Verified')",
+        "options": {}
+      },
+      "id": "b1b2c3d4-2222-4b22-c222-222222222222",
+      "name": "Airtable - Get Unverified Reports",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "cond-all-verified",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-3333-4b33-c333-333333333333",
+      "name": "IF - All Reports Verified",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "id": "={{ $('Airtable Poll - Gated Appointments').item.json.id }}",
+        "fields": {
+          "GateActive": false,
+          "Status": "Confirmed"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-4444-4b44-c444-444444444444",
+      "name": "Airtable - Release Gate",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Airtable Poll - Gated Appointments').item.json.fields.PatientPhone }}",
+        "body": "=✅ Great news!\n\nYour lab reports have been verified. Your appointment is now confirmed:\n\n🩺 Doctor: {{ $('Airtable Poll - Gated Appointments').item.json.fields.DoctorName }}\n📅 Time: {{ $('Airtable Poll - Gated Appointments').item.json.fields.ScheduledStart }}\n\nPlease arrive 5 minutes early.\n\n🏥 Hospital Management System"
+      },
+      "id": "b1b2c3d4-5555-4b55-c555-555555555555",
+      "name": "WhatsApp - Confirm Patient",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -200
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Airtable Poll - Gated Appointments').item.json.fields.DoctorPhone }}",
+        "body": "=📋 Lab reports verified for patient {{ $('Airtable Poll - Gated Appointments').item.json.fields.PatientName }}.\n\nAppointment confirmed for {{ $('Airtable Poll - Gated Appointments').item.json.fields.ScheduledStart }}.\n\nAll requested tests have been verified by AI Vision."
+      },
+      "id": "b1b2c3d4-5556-4b56-c556-555555555556",
+      "name": "WhatsApp - Notify Doctor Reports Ready",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -50
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "fields": {
+          "EventType": "GateReleased",
+          "Actor": "System - Gatekeeper",
+          "Details": "={{ JSON.stringify({ appointmentId: $('Airtable Poll - Gated Appointments').item.json.id, action: 'gate_released', allReportsVerified: true }) }}",
+          "Timestamp": "={{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-5557-4b57-c557-555555555557",
+      "name": "AuditLog - Gate Released",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        -100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const unverifiedReports = $input.all();\nconst missingTests = unverifiedReports.map(r => r.json.fields.RequestedTestType);\nreturn [{\n  json: {\n    missingTests,\n    missingCount: missingTests.length,\n    missingTestsList: missingTests.join(', ')\n  }\n}];"
+      },
+      "id": "b1b2c3d4-6666-4b66-c666-666666666666",
+      "name": "Code - Identify Missing Reports",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Airtable Poll - Gated Appointments').item.json.fields.PatientPhone }}",
+        "body": "=⚠️ Action Required\n\nYour appointment cannot be confirmed until the following lab reports are uploaded:\n\n📋 Missing: {{ $json.missingTestsList }}\n\nPlease upload by:\n1️⃣ Replying to this message with a photo of your report\n2️⃣ Using our portal: {{ $env.WEB_PORTAL_URL }}/upload\n\nYour appointment will be confirmed automatically once verified.\n\n🏥 Hospital Management System"
+      },
+      "id": "b1b2c3d4-7777-4b77-c777-777777777777",
+      "name": "WhatsApp - Request Missing Reports",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        880,
+        100
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "fields": {
+          "EventType": "GateActivated",
+          "Actor": "System - Gatekeeper",
+          "Details": "={{ JSON.stringify({ appointmentId: $('Airtable Poll - Gated Appointments').item.json.id, missingReports: $json.missingTestsList }) }}",
+          "Timestamp": "={{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-7778-4b78-c778-777777777778",
+      "name": "AuditLog - Gate Activated",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        100
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-patient-media",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b1b2c3d4-8888-4b88-c888-888888888888",
+      "name": "Webhook - WhatsApp Patient Upload",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        400
+      ],
+      "webhookId": "patient-report-upload-wa"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst senderPhone = body.From.replace('whatsapp:', '');\nconst mediaUrl = body.MediaUrl0;\nconst mediaContentType = body.MediaContentType0;\n\nreturn [{\n  json: {\n    senderPhone,\n    mediaUrl,\n    mediaContentType,\n    uploadedVia: 'WhatsApp'\n  }\n}];"
+      },
+      "id": "b1b2c3d4-8889-4b89-c889-888888888889",
+      "name": "Code - Parse WhatsApp Media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Patients",
+        "filterByFormula": "={Phone}='{{ $json.senderPhone }}'",
+        "options": {}
+      },
+      "id": "b1b2c3d4-9999-4b99-c999-999999999999",
+      "name": "Airtable - Match Patient by Phone",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        400
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "filterByFormula": "=AND({Patient}='{{ $json.fields.Name }}', {Status}='Requested')",
+        "options": {}
+      },
+      "id": "b1b2c3d4-aaaa-4baa-caaa-aaaaaaaaaaaa",
+      "name": "Airtable - Find Pending LabReport",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        400
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "id": "={{ $json.id }}",
+        "fields": {
+          "UploadedFileURL": "={{ $('Code - Parse WhatsApp Media').item.json.mediaUrl }}",
+          "UploadedVia": "WhatsApp",
+          "UploadTimestamp": "={{ $now.toISO() }}",
+          "Status": "Uploaded"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-bbbb-4bbb-cbbb-bbbbbbbbbbbb",
+      "name": "Airtable - Update LabReport with Upload",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        400
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/ai-vision-verify",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "reportId",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "fileUrl",
+              "value": "={{ $('Code - Parse WhatsApp Media').item.json.mediaUrl }}"
+            },
+            {
+              "name": "requestedTestType",
+              "value": "={{ $json.fields.RequestedTestType }}"
+            },
+            {
+              "name": "appointmentId",
+              "value": "={{ $json.fields.Appointment }}"
+            },
+            {
+              "name": "patientName",
+              "value": "={{ $json.fields.PatientName }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-cccc-4bcc-cccc-cccccccccccc",
+      "name": "HTTP - Trigger WF-3 AI Vision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "upload-report",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "b1b2c3d4-dddd-4bdd-cddd-dddddddddddd",
+      "name": "Webhook - Web Portal Upload",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        700
+      ],
+      "webhookId": "web-portal-upload"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nreturn [{\n  json: {\n    appointmentId: body.appointmentId,\n    testType: body.testType,\n    fileUrl: body.fileUrl,\n    patientName: body.patientName,\n    uploadedVia: 'WebPortal'\n  }\n}];"
+      },
+      "id": "b1b2c3d4-ddde-4bde-cdde-ddddddddddde",
+      "name": "Code - Parse Portal Upload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "filterByFormula": "=AND({Appointment}='{{ $json.appointmentId }}', {RequestedTestType}='{{ $json.testType }}', {Status}='Requested')",
+        "options": {}
+      },
+      "id": "b1b2c3d4-eeee-4bee-ceee-eeeeeeeeeeee",
+      "name": "Airtable - Find LabReport for Portal",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        700
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "LabReports",
+        "id": "={{ $json.id }}",
+        "fields": {
+          "UploadedFileURL": "={{ $('Code - Parse Portal Upload').item.json.fileUrl }}",
+          "UploadedVia": "WebPortal",
+          "UploadTimestamp": "={{ $now.toISO() }}",
+          "Status": "Uploaded"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-ffff-4bff-cfff-ffffffffffff",
+      "name": "Airtable - Update LabReport Portal",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        700
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/ai-vision-verify",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "reportId",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "fileUrl",
+              "value": "={{ $('Code - Parse Portal Upload').item.json.fileUrl }}"
+            },
+            {
+              "name": "requestedTestType",
+              "value": "={{ $json.fields.RequestedTestType }}"
+            },
+            {
+              "name": "appointmentId",
+              "value": "={{ $('Code - Parse Portal Upload').item.json.appointmentId }}"
+            },
+            {
+              "name": "patientName",
+              "value": "={{ $('Code - Parse Portal Upload').item.json.patientName }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff10-4b10-c010-101010101010",
+      "name": "HTTP - Trigger WF-3 Portal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-patient-reschedule",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff11-4b11-c011-111111111112",
+      "name": "Webhook - Patient Reschedule WhatsApp",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1000
+      ],
+      "webhookId": "patient-reschedule-wa"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst senderPhone = body.From.replace('whatsapp:', '');\nconst messageBody = body.Body.trim().toUpperCase();\n\nlet appointmentId = null;\nconst match = messageBody.match(/(?:RESCHEDULE|CHANGE)\\s*(\\S+)?/i);\nif (match && match[1]) {\n  appointmentId = match[1];\n}\n\nreturn [{\n  json: {\n    senderPhone,\n    appointmentId,\n    intent: 'reschedule',\n    rawMessage: body.Body\n  }\n}];"
+      },
+      "id": "b1b2c3d4-ff12-4b12-c012-121212121212",
+      "name": "Code - Parse Reschedule Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Patients",
+        "filterByFormula": "={Phone}='{{ $json.senderPhone }}'",
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff13-4b13-c013-131313131313",
+      "name": "Airtable - Verify Patient Reschedule",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        1000
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "=AND({Patient}='{{ $json.fields.Name }}', {Status}!='Completed', {Status}!='Cancelled', IS_AFTER({ScheduledStart}, NOW()))",
+        "sort": [
+          {
+            "field": "ScheduledStart",
+            "direction": "asc"
+          }
+        ],
+        "limit": 1,
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff14-4b14-c014-141414141414",
+      "name": "Airtable - Get Patient Appointment",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        1000
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $json.fields.DoctorCalendarID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 20,
+        "timeMin": "={{ $now.toISO() }}",
+        "timeMax": "={{ $now.plus({ hours: 48 }).toISO() }}",
+        "options": {
+          "singleEvents": true,
+          "orderBy": "startTime"
+        }
+      },
+      "id": "b1b2c3d4-ff15-4b15-c015-151515151515",
+      "name": "Google Calendar - Find Green Slots",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        1000
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "name": "Google Calendar OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Find first available slot in working hours not occupied by existing events\nconst existingEvents = $input.all().map(e => e.json);\nconst appointmentDuration = 30; // minutes\nconst workingHoursStart = 9; // 9 AM\nconst workingHoursEnd = 17; // 5 PM\n\nconst now = new Date();\nconst maxDate = new Date(now.getTime() + 48 * 60 * 60 * 1000);\n\nlet availableSlot = null;\nlet checkDate = new Date(now);\n\nwhile (checkDate < maxDate && !availableSlot) {\n  const dayOfWeek = checkDate.getDay();\n  if (dayOfWeek === 0) { // Skip Sunday\n    checkDate.setDate(checkDate.getDate() + 1);\n    checkDate.setHours(workingHoursStart, 0, 0, 0);\n    continue;\n  }\n\n  const slotStart = new Date(checkDate);\n  if (slotStart.getHours() < workingHoursStart) {\n    slotStart.setHours(workingHoursStart, 0, 0, 0);\n  }\n  if (slotStart.getHours() >= workingHoursEnd) {\n    checkDate.setDate(checkDate.getDate() + 1);\n    checkDate.setHours(workingHoursStart, 0, 0, 0);\n    continue;\n  }\n\n  const slotEnd = new Date(slotStart.getTime() + appointmentDuration * 60000);\n\n  const hasConflict = existingEvents.some(event => {\n    const eventStart = new Date(event.start.dateTime || event.start.date);\n    const eventEnd = new Date(event.end.dateTime || event.end.date);\n    return slotStart < eventEnd && slotEnd > eventStart;\n  });\n\n  if (!hasConflict) {\n    availableSlot = {\n      start: slotStart.toISOString(),\n      end: slotEnd.toISOString(),\n      found: true\n    };\n  } else {\n    checkDate = new Date(checkDate.getTime() + appointmentDuration * 60000);\n  }\n}\n\nreturn [{\n  json: availableSlot || { found: false }\n}];"
+      },
+      "id": "b1b2c3d4-ff16-4b16-c016-161616161616",
+      "name": "Code - Find Next Green Slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "cond-slot-found",
+              "leftValue": "={{ $json.found }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff17-4b17-c017-171717171717",
+      "name": "IF - Green Slot Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $('Airtable - Get Patient Appointment').item.json.fields.DoctorCalendarID }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $('Airtable - Get Patient Appointment').item.json.fields.GoogleEventID }}"
+      },
+      "id": "b1b2c3d4-ff18-4b18-c018-181818181818",
+      "name": "Google Calendar - Delete Old Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        1540,
+        900
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "name": "Google Calendar OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $('Airtable - Get Patient Appointment').item.json.fields.DoctorCalendarID }}",
+          "mode": "id"
+        },
+        "start": "={{ $('Code - Find Next Green Slot').item.json.start }}",
+        "end": "={{ $('Code - Find Next Green Slot').item.json.end }}",
+        "additionalFields": {
+          "summary": "=Appointment: {{ $('Airtable - Verify Patient Reschedule').item.json.fields.Name }}",
+          "description": "=Rescheduled appointment for {{ $('Airtable - Verify Patient Reschedule').item.json.fields.Name }}"
+        }
+      },
+      "id": "b1b2c3d4-ff19-4b19-c019-191919191919",
+      "name": "Google Calendar - Create New Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        900
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "name": "Google Calendar OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "id": "={{ $('Airtable - Get Patient Appointment').item.json.id }}",
+        "fields": {
+          "ScheduledStart": "={{ $('Code - Find Next Green Slot').item.json.start }}",
+          "ScheduledEnd": "={{ $('Code - Find Next Green Slot').item.json.end }}",
+          "GoogleEventID": "={{ $json.id }}",
+          "Status": "Pending",
+          "Notes": "=Rescheduled via WhatsApp at {{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff20-4b20-c020-202020202020",
+      "name": "Airtable - Update Rescheduled Appointment",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        900
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Code - Parse Reschedule Intent').item.json.senderPhone }}",
+        "body": "=✅ Your appointment has been rescheduled!\n\n📅 New Time: {{ $('Code - Find Next Green Slot').item.json.start }}\n🩺 Doctor: {{ $('Airtable - Get Patient Appointment').item.json.fields.DoctorName }}\n\nYour old slot has been freed for other patients.\n\n🏥 Hospital Management System"
+      },
+      "id": "b1b2c3d4-ff21-4b21-c021-212121212121",
+      "name": "WhatsApp - Confirm Reschedule to Patient",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        850
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Airtable - Get Patient Appointment').item.json.fields.DoctorPhone }}",
+        "body": "=📋 Schedule Update\n\nSlot freed: {{ $('Airtable - Get Patient Appointment').item.json.fields.ScheduledStart }}\nNew booking: {{ $('Code - Find Next Green Slot').item.json.start }}\nPatient: {{ $('Airtable - Verify Patient Reschedule').item.json.fields.Name }}"
+      },
+      "id": "b1b2c3d4-ff22-4b22-c022-222222222222",
+      "name": "WhatsApp - Notify Doctor Reschedule",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        1000
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Code - Parse Reschedule Intent').item.json.senderPhone }}",
+        "body": "=❌ Sorry, no available slots in the next 48 hours with your doctor.\n\nPlease:\n📞 Call the clinic to arrange an alternative\n🌐 Visit {{ $env.WEB_PORTAL_URL }}/book to choose a different date\n\n🏥 Hospital Management System"
+      },
+      "id": "b1b2c3d4-ff23-4b23-c023-232323232323",
+      "name": "WhatsApp - No Slots Available",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        1100
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "fields": {
+          "EventType": "PatientReschedule",
+          "Actor": "={{ $('Airtable - Verify Patient Reschedule').item.json.fields.Name }}",
+          "Details": "={{ JSON.stringify({ oldTime: $('Airtable - Get Patient Appointment').item.json.fields.ScheduledStart, newTime: $('Code - Find Next Green Slot').item.json.start, via: 'WhatsApp' }) }}",
+          "Timestamp": "={{ $now.toISO() }}"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-ff24-4b24-c024-242424242424",
+      "name": "AuditLog - Patient Reschedule",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        2420,
+        900
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Airtable Poll - Gated Appointments": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Unverified Reports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Unverified Reports": {
+      "main": [
+        [
+          {
+            "node": "IF - All Reports Verified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - All Reports Verified": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Release Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Identify Missing Reports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Release Gate": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Confirm Patient",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WhatsApp - Notify Doctor Reports Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Confirm Patient": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - Gate Released",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Identify Missing Reports": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Request Missing Reports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Request Missing Reports": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - Gate Activated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - WhatsApp Patient Upload": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse WhatsApp Media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse WhatsApp Media": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Match Patient by Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Match Patient by Phone": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Find Pending LabReport",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Find Pending LabReport": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Update LabReport with Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Update LabReport with Upload": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Trigger WF-3 AI Vision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Web Portal Upload": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Portal Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Portal Upload": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Find LabReport for Portal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Find LabReport for Portal": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Update LabReport Portal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Update LabReport Portal": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Trigger WF-3 Portal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Patient Reschedule WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Reschedule Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Reschedule Intent": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Verify Patient Reschedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Verify Patient Reschedule": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Patient Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Patient Appointment": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Find Green Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Find Green Slots": {
+      "main": [
+        [
+          {
+            "node": "Code - Find Next Green Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Find Next Green Slot": {
+      "main": [
+        [
+          {
+            "node": "IF - Green Slot Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Green Slot Found": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Delete Old Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp - No Slots Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Delete Old Event": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Create New Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Create New Event": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Update Rescheduled Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Update Rescheduled Appointment": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Confirm Reschedule to Patient",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WhatsApp - Notify Doctor Reschedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Confirm Reschedule to Patient": {
+      "main": [
+        [
+          {
+            "node": "AuditLog - Patient Reschedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "wf2-v2-gatekeeper",
+  "meta": {
+    "instanceId": "hospital-automation-system"
+  },
+  "tags": [
+    {
+      "name": "hospital-automation"
+    },
+    {
+      "name": "gatekeeper"
+    },
+    {
+      "name": "lab-reports"
+    },
+    {
+      "name": "patient-reschedule"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Hospital Management Automation — Airtable Schema (5 Tables)",
+  "instructions": "Create a new Airtable Base named 'Hospital Management'. Then create each table below with the exact field names and types.",
+  "tables": [
+    {
+      "name": "Doctors",
+      "description": "All doctors in the hospital system with their shift schedules and Google Calendar linkage.",
+      "fields": [
+        { "name": "DoctorID", "type": "autoNumber", "description": "Primary key — auto-generated" },
+        { "name": "Name", "type": "singleLineText", "description": "Doctor's full name" },
+        { "name": "Specialty", "type": "singleSelect", "options": ["Cardiology", "Orthopedics", "General Medicine", "Dermatology", "Pediatrics", "Neurology", "Oncology", "Gynecology", "ENT", "Ophthalmology"], "description": "Medical specialty" },
+        { "name": "Phone", "type": "phoneNumber", "description": "WhatsApp-enabled phone number in E.164 format (e.g., +919876543210)" },
+        { "name": "GoogleCalendarID", "type": "singleLineText", "description": "Google Calendar ID for this doctor (e.g., doctor@hospital.com)" },
+        { "name": "ShiftStart", "type": "singleLineText", "description": "Default shift start time in HH:MM format (e.g., 09:00)" },
+        { "name": "ShiftEnd", "type": "singleLineText", "description": "Default shift end time in HH:MM format (e.g., 17:00)" },
+        { "name": "Status", "type": "singleSelect", "options": ["Active", "On Leave", "Unavailable"], "description": "Current availability status" },
+        { "name": "Appointments", "type": "multipleRecordLinks", "linkedTable": "Appointments", "description": "Reverse link to all appointments" }
+      ]
+    },
+    {
+      "name": "Patients",
+      "description": "Patient registry with contact details for WhatsApp notifications and web portal access.",
+      "fields": [
+        { "name": "PatientID", "type": "autoNumber", "description": "Primary key — auto-generated" },
+        { "name": "Name", "type": "singleLineText", "description": "Patient's full name" },
+        { "name": "Phone", "type": "phoneNumber", "description": "WhatsApp number in E.164 format" },
+        { "name": "Email", "type": "email", "description": "Email for web portal login" },
+        { "name": "MedicalRecordNo", "type": "singleLineText", "description": "Unique Medical Record Number (MRN)" },
+        { "name": "Appointments", "type": "multipleRecordLinks", "linkedTable": "Appointments", "description": "Reverse link to all appointments" }
+      ]
+    },
+    {
+      "name": "Appointments",
+      "description": "Central appointments table linking doctors and patients. Holds scheduling data, gate status, and Google Calendar event references.",
+      "fields": [
+        { "name": "AppointmentID", "type": "autoNumber", "description": "Primary key — auto-generated" },
+        { "name": "Doctor", "type": "multipleRecordLinks", "linkedTable": "Doctors", "description": "Assigned doctor (link to Doctors table)" },
+        { "name": "Patient", "type": "multipleRecordLinks", "linkedTable": "Patients", "description": "Assigned patient (link to Patients table)" },
+        { "name": "ScheduledStart", "type": "dateTime", "dateFormat": "ISO", "description": "Appointment start time (ISO 8601)" },
+        { "name": "ScheduledEnd", "type": "dateTime", "dateFormat": "ISO", "description": "Appointment end time (ISO 8601)" },
+        { "name": "GoogleEventID", "type": "singleLineText", "description": "Google Calendar event ID for sync" },
+        { "name": "Status", "type": "singleSelect", "options": ["Pending", "Confirmed", "Gated", "Completed", "Cancelled"], "description": "Current appointment status" },
+        { "name": "GateReason", "type": "multilineText", "description": "Reason the appointment is gated (e.g., 'Awaiting CBC report')" },
+        { "name": "GateActive", "type": "checkbox", "description": "true = appointment is blocked by the Gatekeeper until lab reports are verified" },
+        { "name": "LabReports", "type": "multipleRecordLinks", "linkedTable": "LabReports", "description": "Required lab reports before confirmation" },
+        { "name": "DelayMinutes", "type": "number", "precision": 0, "description": "Total accumulated delay in minutes" },
+        { "name": "Notes", "type": "multilineText", "description": "Doctor or system notes" }
+      ]
+    },
+    {
+      "name": "LabReports",
+      "description": "Tracks requested lab tests, upload status, and AI verification results for the Gatekeeper logic.",
+      "fields": [
+        { "name": "ReportID", "type": "autoNumber", "description": "Primary key — auto-generated" },
+        { "name": "Appointment", "type": "multipleRecordLinks", "linkedTable": "Appointments", "description": "Parent appointment this report is required for" },
+        { "name": "Patient", "type": "multipleRecordLinks", "linkedTable": "Patients", "description": "Linked patient" },
+        { "name": "RequestedTestType", "type": "singleSelect", "options": ["CBC", "Lipid Panel", "X-Ray", "MRI", "Urinalysis", "ECG", "Blood Sugar", "Liver Function Test", "Kidney Function Test", "Thyroid Panel", "Other"], "description": "Type of test the doctor requested" },
+        { "name": "UploadedFileURL", "type": "url", "description": "URL of the uploaded report file" },
+        { "name": "UploadedVia", "type": "singleSelect", "options": ["WhatsApp", "WebPortal"], "description": "Upload channel" },
+        { "name": "UploadTimestamp", "type": "dateTime", "dateFormat": "ISO", "description": "When the file was uploaded" },
+        { "name": "AIVerificationStatus", "type": "singleSelect", "options": ["Pending", "Verified", "Mismatch", "Error"], "description": "Result of AI Vision verification" },
+        { "name": "AIConfidenceScore", "type": "number", "precision": 0, "description": "AI confidence score 0–100" },
+        { "name": "AIVerificationNotes", "type": "multilineText", "description": "Detailed AI response explaining verification result" },
+        { "name": "Status", "type": "singleSelect", "options": ["Requested", "Uploaded", "Verified", "Rejected"], "description": "Overall report lifecycle status" }
+      ]
+    },
+    {
+      "name": "AuditLog",
+      "description": "Immutable audit trail of all system events for compliance and debugging.",
+      "fields": [
+        { "name": "LogID", "type": "autoNumber", "description": "Primary key — auto-generated" },
+        { "name": "Timestamp", "type": "dateTime", "dateFormat": "ISO", "description": "When the event occurred" },
+        { "name": "EventType", "type": "singleSelect", "options": ["ShiftCheck", "GateActivated", "GateReleased", "ReportUploaded", "AIVerification", "RippleUpdate", "Notification", "PatientReschedule"], "description": "Category of the event" },
+        { "name": "Actor", "type": "singleLineText", "description": "Who or what triggered the event (doctor name, system workflow, patient name)" },
+        { "name": "Details", "type": "multilineText", "description": "JSON payload with full event details" },
+        { "name": "RelatedAppointment", "type": "multipleRecordLinks", "linkedTable": "Appointments", "description": "Optional link to the relevant appointment" }
+      ]
+    }
+  ]
+}

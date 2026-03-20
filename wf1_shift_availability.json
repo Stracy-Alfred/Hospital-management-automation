@@ -1,0 +1,721 @@
+{
+  "name": "WF-1: Shift-Start Doctor Availability Check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8,13 * * 1-6"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-1111-4a11-b111-111111111111",
+      "name": "Cron - 30min Before Shift",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Doctors",
+        "filterByFormula": "AND({Status}='Active', OR({ShiftStart}='09:00', {ShiftStart}='13:30'))",
+        "options": {}
+      },
+      "id": "a1b2c3d4-2222-4a22-b222-222222222222",
+      "name": "Airtable - Get Active Doctors",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "a1b2c3d4-3333-4a33-b333-333333333333",
+      "name": "Loop - Each Doctor",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $json.fields.GoogleCalendarID }}",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.startOf('day').toISO() }}",
+        "timeMax": "={{ $now.endOf('day').toISO() }}",
+        "options": {
+          "singleEvents": true,
+          "orderBy": "startTime"
+        }
+      },
+      "id": "a1b2c3d4-4444-4a44-b444-444444444444",
+      "name": "Google Calendar - Get Today Events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "name": "Google Calendar OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-events",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-5555-4a55-b555-555555555555",
+      "name": "IF - Has Appointments",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $('Loop - Each Doctor').item.json.fields.Phone }}",
+        "body": "=Good morning Dr. {{ $('Loop - Each Doctor').item.json.fields.Name }}! 🏥\n\nYour shift starts at {{ $('Loop - Each Doctor').item.json.fields.ShiftStart }} with {{ $json.length }} appointments scheduled today.\n\nPlease confirm:\n✅ Reply YES to confirm availability\n⏰ Reply DELAY <minutes> if running late (e.g., DELAY 15)"
+      },
+      "id": "a1b2c3d4-6666-4a66-b666-666666666666",
+      "name": "WhatsApp - Ask Availability",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        -100
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-doctor-reply",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "a1b2c3d4-7777-4a77-b777-777777777777",
+      "name": "Webhook - Wait Doctor Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ],
+      "webhookId": "doctor-shift-reply"
+    },
+    {
+      "parameters": {
+        "unit": "minutes",
+        "duration": 30
+      },
+      "id": "a1b2c3d4-7778-4a77-b778-777777777778",
+      "name": "Wait - 30min Timeout",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "id": "cond-yes",
+              "leftValue": "={{ $json.body.Body.toUpperCase().trim() }}",
+              "rightValue": "YES",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-8888-4a88-b888-888888888888",
+      "name": "IF - Reply is YES",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Doctors",
+        "id": "={{ $('Loop - Each Doctor').item.json.id }}",
+        "fields": {
+          "Status": "Active"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-9999-4a99-b999-999999999999",
+      "name": "Airtable - Set Doctor Active",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        -200
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "=AND({Doctor}='{{ $('Loop - Each Doctor').item.json.fields.Name }}', IS_SAME({ScheduledStart}, TODAY(), 'day'), {Status}='Pending')",
+        "sort": [
+          {
+            "field": "ScheduledStart",
+            "direction": "asc"
+          }
+        ],
+        "limit": 3,
+        "options": {}
+      },
+      "id": "a1b2c3d4-aaaa-4aaa-baaa-aaaaaaaaaaaa",
+      "name": "Airtable - Get First 3 Appointments",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        -200
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "a1b2c3d4-bbbb-4abb-bbbb-bbbbbbbbbbbb",
+      "name": "Loop - First 3 Patients",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2200,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $json.fields.PatientPhone }}",
+        "body": "=✅ Dr. {{ $('Loop - Each Doctor').item.json.fields.Name }} is on-site!\n\nYour appointment is confirmed for {{ $json.fields.ScheduledStart }}.\nPlease arrive 5 minutes early.\n\n🏥 Hospital Management System"
+      },
+      "id": "a1b2c3d4-cccc-4acc-bccc-cccccccccccc",
+      "name": "WhatsApp - Notify First 3 Patients",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        -200
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Appointments",
+        "filterByFormula": "=AND({Doctor}='{{ $('Loop - Each Doctor').item.json.fields.Name }}', IS_SAME({ScheduledStart}, TODAY(), 'day'), {Status}='Pending')",
+        "options": {}
+      },
+      "id": "a1b2c3d4-dddd-4add-bddd-dddddddddddd",
+      "name": "Airtable - Confirm Remaining Appointments",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        2640,
+        -200
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      },
+      "notes": "Update all remaining Pending appointments to Confirmed status"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "id": "cond-delay",
+              "leftValue": "={{ $('Webhook - Wait Doctor Reply').item.json.body.Body.toUpperCase().trim() }}",
+              "rightValue": "DELAY",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-eeee-4aee-beee-eeeeeeeeeeee",
+      "name": "IF - Reply is DELAY",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const replyBody = $('Webhook - Wait Doctor Reply').item.json.body.Body.trim();\nconst match = replyBody.match(/DELAY\\s+(\\d+)/i);\nconst delayMinutes = match ? parseInt(match[1], 10) : 15;\nconst doctorId = $('Loop - Each Doctor').item.json.id;\nconst doctorName = $('Loop - Each Doctor').item.json.fields.Name;\n\nreturn [{\n  json: {\n    doctorId,\n    doctorName,\n    delayMinutes,\n    triggerSource: 'WhatsApp-ShiftCheck'\n  }\n}];"
+      },
+      "id": "a1b2c3d4-ff01-4a01-bf01-010101010101",
+      "name": "Code - Parse Delay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/ripple-update",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "doctorId",
+              "value": "={{ $json.doctorId }}"
+            },
+            {
+              "name": "delayMinutes",
+              "value": "={{ $json.delayMinutes }}"
+            },
+            {
+              "name": "triggerSource",
+              "value": "={{ $json.triggerSource }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-ff02-4a02-bf02-020202020202",
+      "name": "HTTP - Trigger WF-4 Ripple Update",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "Doctors",
+        "id": "={{ $('Loop - Each Doctor').item.json.id }}",
+        "fields": {
+          "Status": "Unavailable"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-ff03-4a03-bf03-030303030303",
+      "name": "Airtable - Set Doctor Unavailable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        200
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "whatsapp:+14155238886",
+        "to": "=whatsapp:{{ $env.CLINIC_MANAGER_PHONE }}",
+        "body": "=🚨 ALERT: Dr. {{ $('Loop - Each Doctor').item.json.fields.Name }} has NOT confirmed availability.\n\n{{ $('Google Calendar - Get Today Events').item.json.length }} appointments are on hold.\n\nPlease take action:\n1. Try calling the doctor\n2. Arrange substitute if needed\n3. Patients have NOT been notified yet"
+      },
+      "id": "a1b2c3d4-ff04-4a04-bf04-040404040404",
+      "name": "WhatsApp - Alert Clinic Manager",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        200
+      ],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio WhatsApp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "application": "{{ $json.airtableAppId }}",
+        "table": "AuditLog",
+        "options": {}
+      },
+      "id": "a1b2c3d4-ff05-4a05-bf05-050505050505",
+      "name": "Airtable - Log ShiftCheck",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        2640,
+        400
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable Personal Access Token"
+        }
+      },
+      "notes": "Create AuditLog entry with EventType=ShiftCheck"
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-ff06-4a06-bf06-060606060606",
+      "name": "No Events - Skip",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Cron - 30min Before Shift": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get Active Doctors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get Active Doctors": {
+      "main": [
+        [
+          {
+            "node": "Loop - Each Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop - Each Doctor": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Get Today Events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable - Log ShiftCheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Get Today Events": {
+      "main": [
+        [
+          {
+            "node": "IF - Has Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Has Appointments": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Ask Availability",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Events - Skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Ask Availability": {
+      "main": [
+        [
+          {
+            "node": "Webhook - Wait Doctor Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Wait - 30min Timeout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Wait Doctor Reply": {
+      "main": [
+        [
+          {
+            "node": "IF - Reply is YES",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Reply is YES": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Set Doctor Active",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF - Reply is DELAY",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Set Doctor Active": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Get First 3 Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Get First 3 Appointments": {
+      "main": [
+        [
+          {
+            "node": "Loop - First 3 Patients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop - First 3 Patients": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Notify First 3 Patients",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable - Confirm Remaining Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp - Notify First 3 Patients": {
+      "main": [
+        [
+          {
+            "node": "Loop - First 3 Patients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Reply is DELAY": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Delay",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable - Set Doctor Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Delay": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Trigger WF-4 Ripple Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait - 30min Timeout": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Set Doctor Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable - Set Doctor Unavailable": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp - Alert Clinic Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Events - Skip": {
+      "main": [
+        [
+          {
+            "node": "Loop - Each Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "wf1-v2-shift-availability",
+  "meta": {
+    "instanceId": "hospital-automation-system"
+  },
+  "tags": [
+    {
+      "name": "hospital-automation"
+    },
+    {
+      "name": "shift-check"
+    },
+    {
+      "name": "whatsapp"
+    }
+  ]
+}
